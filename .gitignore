@@ -1,0 +1,8 @@
+cmake-build-debug/
+.DS_Store
+.idea/
+build/
+*.o
+*.a
+*.so
+*.dylib
