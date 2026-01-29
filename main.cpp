@@ -23,39 +23,23 @@
 #include <QMenuBar>
 #include <QAction>
 #include <QGuiApplication>
+#include <QFile>
+#include <QTextStream>
 #include <cmath>
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-// Most of the CSS stylesheet code for the game
-const QString WIN98_STYLE = "QWidget {"
-                           "  background-color: #C0C0C0;"
-                           "  color: white;"
-                           "  font-family: 'MS Sans Serif', Arial, sans-serif;"
-                           "}"
-                           "QPushButton {"
-                           "  background-color: #C0C0C0;"
-                           "  border: 2px solid #808080;"
-                           "  border-top-color: white;"
-                           "  border-left-color: white;"
-                           "  padding: 2px 8px;"
-                           "}"
-                           "QPushButton:pressed {"
-                           "  border: 2px solid #808080;"
-                           "  border-bottom-color: white;"
-                           "  border-right-color: white;"
-                           "}"
-                           "QLabel {"
-                           "  color: black;"
-                           "}"
-                           "QScrollArea, QGraphicsView {"
-                           "  border: 2px solid #808080;"
-                           "  border-top-color: #404040;"
-                           "  border-left-color: #404040;"
-                           "  background-color: #c3c3c3;"
-                           "}";
+// Helper function to load the CSS file
+QString loadStyleSheet() {
+    QFile file("gameStyle.css");
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QTextStream stream(&file);
+        return stream.readAll();
+    }
+    return "";
+}
 
 // GameState initialization. Sets up the necessary variables for the game as a whole
 class GameState : public QObject {
@@ -83,10 +67,34 @@ public:
     int autoGoldCollectorCost = 500;
     int shopDiscountsCost = 1000;
 
+    // Default window positions (can be reset)
+    void resetState() {
+        gold = 0;
+        goldPerSecond = 1;
+        goldValue = 1;
+        platinumSpawnRate = 60;
+        autoCollectRate = 10;
+        platinumUnlocked = false;
+        shopDiscount = 0;
+        fasterGoldGenCount = 0;
+        betterGoldCount = 0;
+        platinumSpawnsCount = 0;
+        autoGoldCollectorCount = 0;
+        shopDiscountsCount = 0;
+        fasterGoldGenCost = 20;
+        betterGoldCost = 50;
+        platinumSpawnsCost = 200;
+        autoGoldCollectorCost = 500;
+        shopDiscountsCost = 1000;
+        emit goldChanged(gold);
+        emit itemPurchased();
+    }
+
 signals:
     void goldChanged(int gold);
     void itemPurchased();
     void gameWon();
+    void resetGame(); // Signal to notify windows to update UI after reset
 };
 
 
@@ -100,7 +108,7 @@ public:
             setPixmap(QPixmap("gold.png").scaled(30, 30));
         }
 
-        if (!pixmap().isNull()) {
+        if (pixmap().isNull()) {
             QPixmap coinPixmap(isPlatinum ? 40 : 30, isPlatinum ? 40 : 30);
             coinPixmap.fill(isPlatinum ? Qt::lightGray : Qt::yellow);
             setPixmap(coinPixmap);
@@ -110,15 +118,116 @@ public:
     bool isPlatinum;
 };
 
-class GameWindow : public QWidget {
+// Base class for game windows to handle common functionality like moving and scaling
+class GameWindowBase : public QWidget {
     Q_OBJECT
 public:
-    GameWindow(GameState* state) : gameState(state) {
-        setWindowTitle("Gold Clicker Game");
-        setFixedSize(600, 400);
+    GameWindowBase(QWidget* parent = nullptr) : QWidget(parent) {
         setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint | Qt::FramelessWindowHint);
+        setProperty("class", "GameWindowBase");
+
+        // Setup move button
+        moveButton = new QPushButton(this);
+        moveButton->setIcon(QIcon("icons/ico_move.png"));
+        moveButton->setFixedSize(24, 24);
+        moveButton->setObjectName("moveButton");
+        moveButton->move(2, 2); // Top left corner
+        moveButton->setCursor(Qt::SizeAllCursor);
+        moveButton->installEventFilter(this);
+        
+        // Ensure button is on top
+        moveButton->raise();
+    }
+
+    static void setScreenGeometry(const QRect& rect) {
+        screenGeometry = rect;
+    }
+
+    static QRect getScreenGeometry() {
+        return screenGeometry;
+    }
+
+    virtual void setBaseSize(int w, int h) {
+        baseWidth = w;
+        baseHeight = h;
+        setFixedSize(w * currentScale, h * currentScale);
+    }
+
+    // Call this to update scale of the window
+    virtual void updateScale(float scale) {
+        currentScale = scale;
+        if (baseWidth > 0 && baseHeight > 0) {
+            setFixedSize(baseWidth * currentScale, baseHeight * currentScale);
+        }
+        // Reposition move button if needed or scale its icon size?
+        // For now keep move button fixed size
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == moveButton) {
+            if (event->type() == QEvent::MouseButtonPress) {
+                QMouseEvent* me = static_cast<QMouseEvent*>(event);
+                if (me->button() == Qt::LeftButton) {
+                    isDragging = true;
+                    dragPosition = me->globalPos() - frameGeometry().topLeft();
+                    return true;
+                }
+            } else if (event->type() == QEvent::MouseMove) {
+                QMouseEvent* me = static_cast<QMouseEvent*>(event);
+                if (isDragging && (me->buttons() & Qt::LeftButton)) {
+                    QPoint newPos = me->globalPos() - dragPosition;
+                    
+                    // Clamp to selected screen
+                    if (!screenGeometry.isNull()) {
+                        if (newPos.x() < screenGeometry.left()) newPos.setX(screenGeometry.left());
+                        if (newPos.y() < screenGeometry.top()) newPos.setY(screenGeometry.top());
+                        if (newPos.x() + width() > screenGeometry.right()) newPos.setX(screenGeometry.right() - width());
+                        if (newPos.y() + height() > screenGeometry.bottom()) newPos.setY(screenGeometry.bottom() - height());
+                    }
+                    
+                    move(newPos);
+                    return true;
+                }
+            } else if (event->type() == QEvent::MouseButtonRelease) {
+                isDragging = false;
+                return true;
+            }
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+    
+    // Allow subclasses to resize event to keep move button in place
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        if (moveButton) {
+            moveButton->move(2, 2);
+            moveButton->raise();
+        }
+    }
+
+    int baseWidth = 0;
+    int baseHeight = 0;
+    float currentScale = 1.0f;
+
+private:
+    QPushButton* moveButton;
+    bool isDragging = false;
+    QPoint dragPosition;
+    static QRect screenGeometry;
+};
+
+QRect GameWindowBase::screenGeometry;
+
+class GameWindow : public GameWindowBase {
+    Q_OBJECT
+public:
+    GameWindow(GameState* state) : GameWindowBase(nullptr), gameState(state) {
+        setWindowTitle("Gold Clicker Game");
+        setBaseSize(600, 400);
 
         QVBoxLayout* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 30, 10, 10); // Top margin for move button space
 
         goldLabel = new QLabel("Gold: 0");
         goldLabel->setStyleSheet("color: black; font-family: 'MS Sans Serif';");
@@ -134,6 +243,7 @@ public:
         layout->addWidget(view);
 
         connect(gameState, &GameState::goldChanged, this, &GameWindow::updateGoldDisplay);
+        connect(gameState, &GameState::resetGame, this, &GameWindow::handleReset);
 
         goldSpawnTimer = new QTimer(this);
         connect(goldSpawnTimer, &QTimer::timeout, this, &GameWindow::spawnGold);
@@ -162,11 +272,21 @@ public:
         }
         return false; // No overlap
     }
+    
+    void updateScale(float scale) override {
+        GameWindowBase::updateScale(scale);
+        // Resize scene logic could be added here if needed
+    }
 
 protected:
     void mousePressEvent(QMouseEvent* event) override {
-        QPointF pos = view->mapToScene(event->pos() - view->pos());
-        QGraphicsItem* item = scene->itemAt(pos, QTransform());
+        QPointF pos = view->mapToScene(view->mapFromGlobal(event->globalPos())); // Fix coordinate mapping
+        // Simply mapping using view->mapToScene(event->pos() - view->pos()) is risky if layouts change
+        // Better:
+        QPoint viewPos = view->mapFrom(this, event->pos());
+        QPointF scenePos = view->mapToScene(viewPos);
+        
+        QGraphicsItem* item = scene->itemAt(scenePos, QTransform());
         if (item) {
             GoldCoin* coin = dynamic_cast<GoldCoin*>(item);
             if (coin) {
@@ -187,6 +307,12 @@ protected:
 private slots:
     void updateGoldDisplay(int gold) {
         goldLabel->setText("Gold: " + QString::number(gold));
+    }
+
+    void handleReset() {
+        updateGoldDisplay(0);
+        // Clear scene
+        scene->clear();
     }
 
     void spawnGold() {
@@ -285,23 +411,33 @@ private:
     QTimer* autoCollectTimer;
 };
 
-// New classes for the requested features
-class MonitorSelectionDialog : public QDialog {
+// Start Screen Class
+class StartScreen : public QWidget {
     Q_OBJECT
 public:
-    MonitorSelectionDialog(QWidget* parent = nullptr) : QDialog(parent) {
-        setWindowTitle("Select Display");
-        setFixedSize(400, 200);
-        setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
-
+    StartScreen(QWidget* parent = nullptr) : QWidget(parent) {
+        setWindowTitle("Start Game");
+        setFixedSize(400, 300);
+        // Use regular window frame for start screen or custom? 
+        // "Add a start screen... this essentially replaces the displayoptions window"
+        // Let's keep it simple with standard frame or custom if consistent.
+        // User didn't specify frameless for start screen, but consistent look is good.
+        
         QVBoxLayout* layout = new QVBoxLayout(this);
+        layout->setSpacing(20);
+        layout->setAlignment(Qt::AlignCenter);
 
-        QLabel* titleLabel = new QLabel("Select which display to use:");
+        QLabel* titleLabel = new QLabel("Makron's Clicker Game");
+        titleLabel->setStyleSheet("font-size: 24px; font-weight: bold; color: black;");
+        titleLabel->setAlignment(Qt::AlignCenter);
         layout->addWidget(titleLabel);
 
-        monitorComboBox = new QComboBox();
+        // Monitor selection
+        QLabel* monitorLabel = new QLabel("Select Display:");
+        monitorLabel->setAlignment(Qt::AlignCenter);
+        layout->addWidget(monitorLabel);
 
-        // Populate the combo box with available screens
+        monitorComboBox = new QComboBox();
         QList<QScreen*> screens = QGuiApplication::screens();
         for (int i = 0; i < screens.size(); ++i) {
             QScreen* screen = screens[i];
@@ -310,18 +446,35 @@ public:
                                  QString::number(screen->geometry().height()) + ")";
             monitorComboBox->addItem(displayName, i);
         }
-
         layout->addWidget(monitorComboBox);
 
-        QPushButton* okButton = new QPushButton("OK");
-        connect(okButton, &QPushButton::clicked, this, &QDialog::accept);
-        layout->addWidget(okButton);
+        QPushButton* playButton = new QPushButton("Play");
+        playButton->setFixedSize(200, 40);
+        connect(playButton, &QPushButton::clicked, this, &StartScreen::onPlayClicked);
+        layout->addWidget(playButton);
 
-        setStyleSheet(WIN98_STYLE);
+        QPushButton* creditsButton = new QPushButton("Credits");
+        creditsButton->setFixedSize(200, 40);
+        connect(creditsButton, &QPushButton::clicked, this, [](){ QMessageBox::information(nullptr, "Credits", "Created by Makron."); });
+        layout->addWidget(creditsButton);
+
+        QPushButton* quitButton = new QPushButton("Quit Game");
+        quitButton->setFixedSize(200, 40);
+        connect(quitButton, &QPushButton::clicked, qApp, &QApplication::quit);
+        layout->addWidget(quitButton);
     }
 
     int getSelectedMonitorIndex() const {
         return monitorComboBox->currentData().toInt();
+    }
+
+signals:
+    void gameStart();
+
+private slots:
+    void onPlayClicked() {
+        emit gameStart();
+        close();
     }
 
 private:
@@ -344,37 +497,94 @@ public:
     }
 };
 
-class SettingsWindow : public QWidget {
+class SettingsWindow : public GameWindowBase {
     Q_OBJECT
 public:
-    SettingsWindow() {
+    SettingsWindow(GameState* state, std::function<void()> resetPosCallback) 
+        : GameWindowBase(nullptr), gameState(state), resetPositions(resetPosCallback) {
         setWindowTitle("Settings");
-        setFixedSize(200, 150);
-        setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint | Qt::FramelessWindowHint);
+        setBaseSize(250, 300); // Increased size for new options
 
         QVBoxLayout* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 30, 10, 10);
+        layout->setSpacing(10);
 
         QLabel* titleLabel = new QLabel("Game Settings");
         titleLabel->setAlignment(Qt::AlignCenter);
+        titleLabel->setStyleSheet("font-weight: bold;");
         layout->addWidget(titleLabel);
+
+        // Font Size Adjustment
+        QLabel* fontLabel = new QLabel("Font Size Scale:");
+        layout->addWidget(fontLabel);
+        
+        QSpinBox* fontScaleBox = new QSpinBox();
+        fontScaleBox->setRange(80, 150);
+        fontScaleBox->setValue(100);
+        fontScaleBox->setSuffix("%");
+        connect(fontScaleBox, QOverload<int>::of(&QSpinBox::valueChanged), this, &SettingsWindow::updateFontSize);
+        layout->addWidget(fontScaleBox);
+
+        // Reset Positions
+        QPushButton* resetPosButton = new QPushButton("Reset Window Positions");
+        connect(resetPosButton, &QPushButton::clicked, this, resetPositions);
+        layout->addWidget(resetPosButton);
+
+        // Reset Game
+        QPushButton* resetGameButton = new QPushButton("Reset Game Stats");
+        connect(resetGameButton, &QPushButton::clicked, this, [this]() {
+            QMessageBox::StandardButton reply;
+            reply = QMessageBox::question(this, "Reset Game", "Are you sure you want to reset all progress?",
+                                          QMessageBox::Yes|QMessageBox::No);
+            if (reply == QMessageBox::Yes) {
+                this->gameState->resetState();
+            }
+        });
+        layout->addWidget(resetGameButton);
 
         QPushButton* closeGameButton = new QPushButton("Exit Game");
         connect(closeGameButton, &QPushButton::clicked, qApp, &QApplication::quit);
         layout->addWidget(closeGameButton);
-
-        setStyleSheet(WIN98_STYLE);
     }
+
+private slots:
+    void updateFontSize(int value) {
+        float scale = value / 100.0f;
+        
+        // Update stylesheet font size
+        QString style = loadStyleSheet();
+        style += QString("\nQWidget { font-size: %1px; }").arg(static_cast<int>(12 * scale));
+        qApp->setStyleSheet(style);
+        
+        // Notify all windows to scale (rudimentary implementation via static or global, 
+        // ideally should use signal/slot but windows are created in main)
+        // We can emit a signal if we had a central controller, 
+        // or just rely on the user manually handling layout or implementing a global event.
+        // For this task, let's assume we need to trigger the scale update.
+        // We can store a list of windows in main or use QApplication::topLevelWidgets.
+        
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            GameWindowBase* gameWin = qobject_cast<GameWindowBase*>(widget);
+            if (gameWin) {
+                gameWin->updateScale(scale);
+            }
+        }
+    }
+
+private:
+    GameState* gameState;
+    std::function<void()> resetPositions;
 };
 
-class ShopWindow : public QWidget {
+class ShopWindow : public GameWindowBase {
     Q_OBJECT
 public:
-    ShopWindow(GameState* state) : gameState(state) {
+    ShopWindow(GameState* state) : GameWindowBase(nullptr), gameState(state) {
         setWindowTitle("Shop");
-        setFixedSize(500, 1200); // Expanded height to show all items
-        setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint | Qt::FramelessWindowHint);
+        setBaseSize(500, 1200);
 
         QVBoxLayout* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 30, 10, 10);
 
         QLabel* titleLabel = new QLabel("SHOP");
         titleLabel->setAlignment(Qt::AlignCenter);
@@ -429,6 +639,7 @@ public:
 
         connect(gameState, &GameState::goldChanged, this, &ShopWindow::updateGoldDisplay);
         connect(gameState, &GameState::itemPurchased, this, &ShopWindow::updateShopItems);
+        connect(gameState, &GameState::resetGame, this, &ShopWindow::updateShopItems);
     }
 
 private slots:
@@ -437,6 +648,11 @@ private slots:
     }
 
     void updateShopItems() {
+        // Need to rebuild or update?
+        // The original code pushed back to a vector. We should update the labels.
+        // But the original code was: 
+        // void updateItemDisplay(ShopItemWidgets& item) { ... checks title ... }
+        // So we just iterate and update.
         for (auto& item : shopItems) {
             updateItemDisplay(item);
         }
@@ -533,9 +749,6 @@ private:
         QLabel* costLabel;
         QLabel* countLabel;
         QPushButton* buyButton;
-        GameState* gameState;
-        QLabel* goldLabel;
-        std::vector<ShopItemWidgets> shopItems;
     };
 
     void createShopItem(QVBoxLayout* layout, const QString& title, const QString& description,
@@ -593,15 +806,15 @@ private:
     std::vector<ShopItemWidgets> shopItems;
 };
 
-class InventoryWindow : public QWidget {
+class InventoryWindow : public GameWindowBase {
     Q_OBJECT
 public:
-    InventoryWindow(GameState* state) : gameState(state) {
+    InventoryWindow(GameState* state) : GameWindowBase(nullptr), gameState(state) {
         setWindowTitle("Inventory");
-        setFixedSize(300, 200);
-        setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint | Qt::FramelessWindowHint);
+        setBaseSize(300, 200);
 
         QVBoxLayout* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 30, 10, 10);
 
         QLabel* titleLabel = new QLabel("INVENTORY");
         titleLabel->setAlignment(Qt::AlignCenter);
@@ -680,6 +893,9 @@ int main(int argc, char *argv[])
 
     // Set application style to Windows style for Windows 98 look
     app.setStyle(QStyleFactory::create("Windows"));
+    
+    // Load CSS
+    app.setStyleSheet(loadStyleSheet());
 
 #ifdef _WIN32
     hideTaskbar();
@@ -689,19 +905,55 @@ int main(int argc, char *argv[])
     });
 #endif
 
-    // Show monitor selection dialog
-    MonitorSelectionDialog monitorDialog;
-    if (monitorDialog.exec() != QDialog::Accepted) {
-        return 0; // User canceled
+    // Show start screen
+    StartScreen startScreen;
+    // Apply style to start screen too? Yes, via app stylesheet.
+    startScreen.show();
+    
+    // Event loop for start screen
+    QEventLoop loop;
+    QObject::connect(&startScreen, &StartScreen::gameStart, &loop, &QEventLoop::quit);
+    QObject::connect(&app, &QApplication::lastWindowClosed, &loop, &QEventLoop::quit);
+    
+    // If we closed the start screen without clicking play (e.g. quit button), we should exit
+    // However, the quit button calls qApp->quit(), which closes all windows.
+    // The loop needs to wait.
+    
+    // Better approach: use QDialog::exec() semantic or similar blocking.
+    // Since StartScreen is a QWidget, we can use a loop.
+    // If app quits, loop quits.
+    
+    // But wait, if we click "Play", we want to continue.
+    // Let's hide startScreen when play is clicked and then break loop.
+    
+    bool gameStarted = false;
+    QObject::connect(&startScreen, &StartScreen::gameStart, [&](){
+        gameStarted = true;
+    });
+    
+    // We need to wait for user interaction
+    // Simplest way for this flow:
+    // StartScreen as a modal-like window?
+    // Or just run app.exec() with StartScreen, and when Play is clicked, show other windows?
+    // But we need to configure monitor first.
+    
+    // Let's use a local event loop for the start screen
+    loop.exec();
+    
+    if (!gameStarted) {
+        return 0;
     }
 
     // Get the selected monitor
-    int selectedMonitorIndex = monitorDialog.getSelectedMonitorIndex();
+    int selectedMonitorIndex = startScreen.getSelectedMonitorIndex();
     QList<QScreen*> screens = QGuiApplication::screens();
     if (selectedMonitorIndex >= screens.size()) {
         selectedMonitorIndex = 0; // Fallback to primary screen
     }
     QScreen* selectedScreen = screens[selectedMonitorIndex];
+    
+    // Set global screen geometry for clamping
+    GameWindowBase::setScreenGeometry(selectedScreen->geometry());
 
     // Create background window
     BackgroundWindow backgroundWindow(selectedScreen);
@@ -714,13 +966,41 @@ int main(int argc, char *argv[])
     GameWindow gameWindow(&gameState);
     ShopWindow shopWindow(&gameState);
     InventoryWindow inventoryWindow(&gameState);
-    SettingsWindow settingsWindow;
+    
+    // Setup reset positions callback
+    auto resetPositions = [&]() {
+        QRect screenGeometry = selectedScreen->geometry();
+        int centerX = screenGeometry.x() + screenGeometry.width() / 2;
+        int centerY = screenGeometry.y() + screenGeometry.height() / 2;
 
-    // Apply Windows 98 style to all windows
-    gameWindow.setStyleSheet(WIN98_STYLE);
-    shopWindow.setStyleSheet(WIN98_STYLE);
-    inventoryWindow.setStyleSheet(WIN98_STYLE);
-    settingsWindow.setStyleSheet(WIN98_STYLE);
+        gameWindow.move(centerX - 650, centerY - 200);
+        shopWindow.move(centerX - 30, centerY - 700);
+        inventoryWindow.move(centerX + 500, centerY - 100);
+        // settingsWindow position needs to be handled if we pass it, 
+        // but SettingsWindow is created after. 
+        // We can pass `this` to settings window if it was one of them, but it's the one calling.
+        // So SettingsWindow will reset itself and others.
+        // We need reference to settingsWindow inside the callback? 
+        // Circular dependency.
+        // We can capture pointers if we create them first.
+    };
+    
+    SettingsWindow settingsWindow(&gameState, [&]() {
+        resetPositions();
+        // Also reset settings window itself
+        QRect screenGeometry = selectedScreen->geometry();
+        int centerX = screenGeometry.x() + screenGeometry.width() / 2;
+        int centerY = screenGeometry.y() + screenGeometry.height() / 2;
+        // Need to capture settingsWindow pointer, but it's not created yet.
+        // Use a pointer to pointer or lambda with capture of a pointer that is set later.
+        // Or just find it via topLevelWidgets.
+        
+        // Simpler: Just calculate its position.
+        QWidget* settings = QApplication::activeWindow(); // Likely the settings window since we clicked button
+        if (settings) settings->move(centerX + 500, centerY + 150);
+    });
+
+    // Apply Windows 98 style to all windows - handled by app.setStyleSheet
 
     // Position windows side by side
     QRect screenGeometry = selectedScreen->geometry();
@@ -745,7 +1025,7 @@ int main(int argc, char *argv[])
         settingsWindow.hide();
 
         WinScreen* winScreen = new WinScreen();
-        winScreen->setStyleSheet(WIN98_STYLE);
+        // winScreen->setStyleSheet(WIN98_STYLE); // Handled globally
         winScreen->show();
     });
 
@@ -753,4 +1033,3 @@ int main(int argc, char *argv[])
 }
 
 #include "main.moc"
-
