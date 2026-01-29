@@ -1,0 +1,49 @@
+QWidget {
+  background-color: #C0C0C0;
+  color: black;
+  font-family: 'MS Sans Serif', Arial, sans-serif;
+  font-size: 12px;
+}
+
+/* Specific styling for the main windows to add contrast border */
+/* Using property selector to match the setProperty("class", "GameWindowBase") */
+QWidget[class="GameWindowBase"] {
+    border: 2px solid #FFFFFF;
+    border-right-color: #808080;
+    border-bottom-color: #808080;
+}
+
+QPushButton {
+  background-color: #C0C0C0;
+  color: black;
+  border: 2px solid #808080;
+  border-top-color: white;
+  border-left-color: white;
+  padding: 2px 8px;
+}
+
+QPushButton:pressed {
+  border: 2px solid #808080;
+  border-bottom-color: white;
+  border-right-color: white;
+  border-top-color: #808080;
+  border-left-color: #808080;
+}
+
+QLabel {
+  color: black;
+  border: none;
+}
+
+QScrollArea, QGraphicsView {
+  border: 2px solid #808080;
+  border-top-color: #404040;
+  border-left-color: #404040;
+  background-color: #c3c3c3;
+}
+
+/* Move button styling */
+QPushButton#moveButton {
+    border: none;
+    background-color: transparent;
+}
